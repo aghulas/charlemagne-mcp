@@ -267,7 +267,8 @@ def register_tools(server: MCPServer) -> None:
             "donnent les donnees sources actuelles (jours de cantine, regime, etude, garderie, "
             "activites, informations complementaires, fratrie et justificatifs, APEL) et propose les "
             "lignes a saisir en facture complementaire manuelle dans Charlemagne : code de ligne, "
-            "quantite, prix plein et prix au prorata (tout mois commence est du, a partir de "
+            "quantite, prix plein et prix au prorata (au mois, tout mois commence est du, ou a la semaine de classe "
+            "si les regles ont prorata.unite = semaines_classe : toute semaine commencee est due ; a partir de "
             "date_effet - AAAA-MM-JJ, aujourd'hui par defaut), libelle, quote-part de chaque payeur, "
             "sens (complement ou avoir). Couvre les forfaits modifies, les reductions (justificatifs "
             "tardifs), les nouveaux eleves (contribution de la classe + forfaits), les departs (avoir "
@@ -555,7 +556,7 @@ def register_tools(server: MCPServer) -> None:
             "Calendrier scolaire : nombre de jours de classe par mois sur l'annee couverte par "
             "les periodes Charlemagne (VS_TAB_PERIODES, du debut de T1 a la fin de T3), d'apres "
             "les jours sans classe (VS_CONGE : week-ends, mercredis, vacances, feries). Base des "
-            "prorata au mois pour la cantine, la garderie et l'etude (voir FAC_GRILLE_PERIODE "
+            "prorata au mois ou a la semaine de classe pour la cantine, la garderie et l'etude (voir FAC_GRILLE_PERIODE "
             "pour les mois factures par ligne). id_classe optionnel pour ajouter les conges "
             "propres a une classe. Lecture seule, a la date du dernier export."
         )

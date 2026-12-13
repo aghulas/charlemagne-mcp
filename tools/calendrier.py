@@ -22,6 +22,39 @@ def _date(aaaammjj: str | None) -> date | None:
     return date(int(aaaammjj[0:4]), int(aaaammjj[4:6]), int(aaaammjj[6:8]))
 
 
+def liste_jours_de_classe(conn: sqlite3.Connection, id_classe: str | None = None) -> list[date]:
+    """Jours de classe (dates croissantes) de l'annee couverte par VS_TAB_PERIODES, d'apres VS_CONGE.
+    Liste vide si les tables manquent. Sert au prorata a la semaine de classe."""
+    if not (table_existe(conn, "VS_CONGE") and table_existe(conn, "VS_TAB_PERIODES")):
+        return []
+    bornes = [(_date(r[0]), _date(r[1])) for r in conn.execute("SELECT DATE_DEBUT, DATE_FIN FROM VS_TAB_PERIODES")]
+    bornes = [(a, b) for a, b in bornes if a and b]
+    if not bornes:
+        return []
+    debut, fin = min(a for a, _ in bornes), max(b for _, b in bornes)
+    query = "SELECT CO_JOUR FROM VS_CONGE WHERE IDCLASSE = '0' OR IDCLASSE = 0"
+    params: list[str] = []
+    if id_classe is not None:
+        query += " OR IDCLASSE = ?"
+        params.append(str(id_classe))
+    sans_classe = {_date(r[0]) for r in conn.execute(query, params)}
+    jours, jour = [], debut
+    while jour <= fin:
+        if jour not in sans_classe:
+            jours.append(jour)
+        jour += timedelta(days=1)
+    return jours
+
+
+def semaines_de_classe(conn: sqlite3.Connection) -> list[tuple[date, date]]:
+    """(premier jour de classe, dernier jour de classe) de chaque semaine qui compte au moins
+    un jour de classe, dans l'ordre. Une semaine incomplete (rentree, pont, ferie) compte pour une."""
+    sem: dict[tuple[int, int], list[date]] = {}
+    for j in liste_jours_de_classe(conn):
+        sem.setdefault(tuple(j.isocalendar()[:2]), []).append(j)
+    return [(v[0], v[-1]) for _, v in sorted(sem.items())]
+
+
 def jours_de_classe(
     conn: sqlite3.Connection,
     id_classe: str | None = None,

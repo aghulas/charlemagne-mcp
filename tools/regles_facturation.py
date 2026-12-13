@@ -94,6 +94,96 @@ def libelle_mois(idx: int, regles: dict) -> str:
     return noms[(premier - 1 + idx - 1) % 12]
 
 
+# ------------------------------------- prorata : periodes (mois ou semaines de classe)
+# regles["prorata"]["unite"] : "mois" (defaut : nb_mois mois a partir de premier_mois, tout mois
+# commence est du) ou "semaines_classe" (semaines qui comptent au moins un jour de classe dans le
+# calendrier Charlemagne, toute semaine commencee est due). Les fonctions au mois ci-dessus restent
+# celles des echeanciers (une echeance par mois), quelle que soit l'unite du prorata.
+
+UNITES_PRORATA = ("mois", "semaines_classe")
+
+
+def unite_prorata(regles: dict) -> str:
+    u = (regles.get("prorata") or {}).get("unite", "mois")
+    if u not in UNITES_PRORATA:
+        raise ValueError(f"regles prorata.unite = {u!r} : attendu 'mois' ou 'semaines_classe'.")
+    return u
+
+
+def preparer_prorata(conn, regles: dict) -> dict:
+    """A appeler une fois avant tout calcul de prorata : en unite "semaines_classe", lit le
+    calendrier de l'export et range les semaines de classe dans regles["prorata"]["_semaines"]."""
+    if unite_prorata(regles) == "semaines_classe":
+        from tools.calendrier import semaines_de_classe
+        sem = semaines_de_classe(conn)
+        if not sem:
+            raise ValueError("Prorata a la semaine de classe : calendrier absent de l'export "
+                             "(VS_CONGE et VS_TAB_PERIODES).")
+        regles["prorata"]["_semaines"] = [(a.isoformat(), b.isoformat()) for a, b in sem]
+    return regles
+
+
+def _semaines(regles: dict) -> list:
+    s = (regles.get("prorata") or {}).get("_semaines")
+    if not s:
+        raise ValueError("Prorata a la semaine de classe : appeler preparer_prorata(conn, regles) d'abord.")
+    return s
+
+
+def _en_date(d) -> date | None:
+    if d in (None, ""):
+        return None
+    if isinstance(d, date):
+        return d
+    s = str(d).replace("-", "")[:8]
+    if len(s) < 8 or not s.isdigit():
+        return None
+    try:
+        return date(int(s[:4]), int(s[4:6]), int(s[6:8]))
+    except ValueError:
+        return None
+
+
+def nb_periodes(regles: dict) -> int:
+    """Nombre de periodes de l'annee pour le prorata (mois factures ou semaines de classe)."""
+    if unite_prorata(regles) == "semaines_classe":
+        return len(_semaines(regles))
+    return prorata_regles(regles)[1]
+
+
+def indice_periode(d, regles: dict) -> int | None:
+    """Rang (1..nb) de la premiere periode due a partir de la date. Au mois : le mois de la date.
+    A la semaine : la premiere semaine de classe dont le dernier jour de classe n'est pas passe
+    (une date de vacances ou de week-end renvoie la semaine de la reprise ; avant la rentree : 1).
+    None si la date est vide ou apres la derniere periode."""
+    if unite_prorata(regles) != "semaines_classe":
+        return indice_mois(d, regles)
+    dd = _en_date(d)
+    if dd is None:
+        return None
+    for k, (_, fin) in enumerate(_semaines(regles), start=1):
+        if date.fromisoformat(fin) >= dd:
+            return k
+    return None
+
+
+def periodes_restantes(idx: int | None, regles: dict) -> int:
+    """Nombre de periodes dues a partir de la periode d'indice idx incluse (0 hors annee)."""
+    return 0 if idx is None else max(0, nb_periodes(regles) - idx + 1)
+
+
+def libelle_periode(idx: int, regles: dict) -> str:
+    if unite_prorata(regles) != "semaines_classe":
+        return libelle_mois(idx, regles)
+    sem = _semaines(regles)
+    a = date.fromisoformat(sem[max(1, min(idx, len(sem))) - 1][0])
+    return f"semaine du {a.day:02d}/{a.month:02d}/{a.year}"
+
+
+def nom_unite_prorata(regles: dict) -> str:
+    return "semaines de classe" if unite_prorata(regles) == "semaines_classe" else "mois"
+
+
 def colonne(conn, table: str, col: str, alias: str = "", defaut: str = "''") -> str:
     """`alias.col` si la colonne existe dans la table (exports anciens ou fixtures
     de test sans cette colonne), sinon une constante."""

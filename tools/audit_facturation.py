@@ -29,7 +29,8 @@ from tools.regles_facturation import (
     colonne,
     indice_mois,
     mois_restants,
-    prorata_regles,
+    nb_periodes,
+    preparer_prorata,
 )
 from tools.regles_facturation import charger_regles  # noqa: F401 - reexporte pour mcp_server
 from tools.regles_facturation import num as _num
@@ -56,7 +57,8 @@ def audit_facturation(conn, regles: dict, validee: bool = False) -> dict:
                          else "aucune preparation en cours (deja validee ? relancer avec validee=True)."))
     ctx = Contexte(conn, regles)
     el, pay, princ, nm, rn = ctx.el, ctx.pay, ctx.princ, ctx.nom, ctx.rn
-    _, nb_mois = prorata_regles(regles)
+    preparer_prorata(conn, regles)
+    nb_per = nb_periodes(regles)  # mois ou semaines de classe (regles prorata.unite)
     A = defaultdict(list)
     alerte = lambda rub, **d: A[rub].append(d)
     sel_val = colonne(conn, L, "IDVALIDATION", defaut="'1'")
@@ -135,10 +137,10 @@ def audit_facturation(conn, regles: dict, validee: bool = False) -> dict:
         for code in set(att) | {c for c in g if ctx.est_controle(c, controles)}:
             f, a = g.get(code, 0), att.get(code, 0)
             if abs(f - a) > .01:
-                k = _prorata(f, a, nb_mois)
+                k = _prorata(f, a, nb_per)
                 if k:
                     alerte("ligne_au_prorata", eleve=nm(i), ligne=code, facture=round(f, 2), tarif_annuel=a,
-                           prorata=f"{k}/{nb_mois}")
+                           prorata=f"{k}/{nb_per}")
                 else:
                     alerte("ligne_incorrecte", eleve=nm(i), ligne=code, facture=round(f, 2), attendu=a)
         rg = regles.get("lignes_regroupement_contribution", [])
