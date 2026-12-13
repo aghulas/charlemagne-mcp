@@ -8,7 +8,7 @@ description: "Préparer un fichier d'import pour Charlemagne (Aplim) au format o
 Aplim publie une note par format d'import sur https://www.aplim.fr/ressources/support
 (« Documents & téléchargements › Charlemagne › Formats d'imports »). Cette skill dit comment les retrouver
 et comment produire un fichier conforme. Le détail colonne par colonne est dans la doc projet
-`claude/formats-import-charlemagne.md` (projet Claude « Connecteurs MCP — École ») ; la lire avant de
+`claude/formats-import-charlemagne.md` (documents du projet Claude) ; la lire avant de
 générer, et relire la note Aplim d'origine pour tout format non encore testé.
 
 Formats qui ont leur propre skill : informations complémentaires élèves
