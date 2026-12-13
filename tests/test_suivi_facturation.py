@@ -361,3 +361,84 @@ def test_extras_jamais_regularises(conn):
     assert "GMOCC" not in {l["code"] for l in a["lignes"]} and "CANT3J" in {l["code"] for l in a["lignes"]}
     d = next(x for x in r["departs"] if x["id_eleve"] == 3)
     assert "GMOCC" not in {l["code"] for l in d["lignes"]}
+
+
+# ------------------------------------------------- prorata a la semaine de classe
+
+def _calendrier(c, fin="20261218"):
+    """Annee courte : classe lundi, mardi, jeudi, vendredi du 01/09 au 18/12/2026,
+    vacances du 17/10 au 01/11 -> 7 semaines de classe avant, 7 apres (14 en tout)."""
+    from datetime import timedelta
+    c.executescript("""
+        CREATE TABLE VS_CONGE (IDVS_CONGE TEXT, IDETABLISSEMENT TEXT, IDCLASSE TEXT, CO_JOUR TEXT);
+        CREATE TABLE VS_TAB_PERIODES (IDPERIODE TEXT, CODE_PERIODE TEXT, DATE_DEBUT TEXT, DATE_FIN TEXT);
+    """)
+    c.execute("INSERT INTO VS_TAB_PERIODES VALUES ('1', 'T1', '20260901', ?)", (fin,))
+    j = date(2026, 9, 1)
+    while j <= date(2026, 12, 31):
+        if j.weekday() in (2, 5, 6) or date(2026, 10, 17) <= j <= date(2026, 11, 1):
+            c.execute("INSERT INTO VS_CONGE VALUES (?, '1', '0', ?)", (j.isoformat(), j.strftime("%Y%m%d")))
+        j += timedelta(days=1)
+
+
+def _regles_semaines():
+    import copy
+    regles = copy.deepcopy(REGLES)
+    regles["prorata"]["unite"] = "semaines_classe"
+    return regles
+
+
+def test_prorata_a_la_semaine_de_classe(conn):
+    from tools.regles_facturation import (indice_periode, libelle_periode, nb_periodes, periodes_restantes,
+                                          preparer_prorata)
+    regles = _regles_semaines()
+    with pytest.raises(ValueError):  # calendrier absent de l'export
+        preparer_prorata(conn, regles)
+    _calendrier(conn)
+    preparer_prorata(conn, regles)
+    assert nb_periodes(regles) == 14
+    assert indice_periode("20260715", regles) == 1 and indice_periode("20260901", regles) == 1
+    # vacances de la Toussaint : la semaine de la reprise (2 novembre) est la 8e, 7 restent dues
+    assert indice_periode("20261101", regles) == 8 and periodes_restantes(8, regles) == 7
+    assert libelle_periode(8, regles) == "semaine du 02/11/2026"
+    # jeudi : la semaine commencee est due ; samedi : semaine suivante
+    assert indice_periode("20261105", regles) == 8 and indice_periode(date(2026, 11, 7), regles) == 9
+    assert indice_periode("20261219", regles) is None and periodes_restantes(None, regles) == 0
+    # l'unite « mois » ne change pas
+    assert nb_periodes(REGLES) == 10 and indice_periode("20261005", REGLES) == 2
+    regles["prorata"]["unite"] = "jours"
+    with pytest.raises(ValueError):
+        nb_periodes(regles)
+
+
+def test_regularisation_a_la_semaine_de_classe(conn):
+    _calendrier(conn)
+    r = regularisations_a_preparer(conn, _regles_semaines(), aujourd_hui=AUJ)
+    # lundi 5 octobre : 6e semaine de classe sur 14, 9 semaines restent dues
+    assert r["unite_prorata"] == "semaines de classe" and r["periodes_annee"] == 14
+    assert r["periodes_restantes"] == 9 and r["coefficient_prorata"] == round(9 / 14, 3)
+    a = next(x for x in r["regularisations"] if x["id_eleve"] == 1)
+    lignes = {l["code"]: l for l in a["lignes"]}
+    assert lignes["CANT2J"]["montant_prorata"] == round(-200 * 9 / 14, 2)
+    assert lignes["CANT3J"]["montant_prorata"] == round(300 * 9 / 14, 2)
+    assert lignes["CANT3J"]["montant_plein"] == 300
+    assert "(9/14)" in lignes["CANT3J"]["periode"]
+    assert lignes["CANT3J"]["saisie_proposee"]["prix"] == round(300 * 9 / 14, 2)
+
+
+def test_couverture_retroactive_a_la_semaine(conn):
+    from tools.regles_facturation import preparer_prorata
+    from tools.suivi_facturation import _couverture
+    _calendrier(conn)
+    regles = preparer_prorata(conn, _regles_semaines())
+    validations = {1: {"date": "20260915"}, 2: {"date": "20261214"}}
+    ligne = {"eleve": 1, "responsable": 10, "validation": 2, "code": "CANT4J", "code_reel": "CANT4JREGUL",
+             "total": 200.0, "libelle": "Forfait Cantine 4J du 02/11/2026 au 18/12/2026"}
+    # facture validee le 14/12 (derniere semaine) mais due depuis le 2 novembre : 7 semaines sur 14
+    assert _couverture([ligne], validations, {"CANT4J": 400.0}, regles)[(1, "CANT4J")][0][1] == 8
+    # sans date dans le libelle : 200 = 400 x 7/14 -> meme debut
+    assert _couverture([{**ligne, "libelle": "Forfait Cantine 4J"}], validations, {"CANT4J": 400.0},
+                       regles)[(1, "CANT4J")][0][1] == 8
+    # montant quelconque sans date : date de la facture (14e semaine)
+    assert _couverture([{**ligne, "libelle": "", "total": 33.0}], validations, {"CANT4J": 400.0},
+                       regles)[(1, "CANT4J")][0][1] == 14

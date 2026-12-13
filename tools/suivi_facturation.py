@@ -15,6 +15,11 @@ ce travail a partir du dernier export :
   echeances a venir, coherence, mode de reglement ou payeur modifies depuis la
   facturation, prelevement sans IBAN).
 
+Unite du prorata (regles["prorata"]["unite"]) : "mois" (defaut) ou "semaines_classe"
+(semaines comptant au moins un jour de classe dans le calendrier de l'export ; toute
+semaine commencee est due). Le modele ci-dessous vaut pour les deux, « mois » designant
+alors la semaine de classe.
+
 Modele du prorata (regles["prorata"], defaut : 10 mois de septembre a juin, tout
 mois commence est du) : une ligne de la facturation initiale couvre l'annee ;
 une ligne d'une facture complementaire couvre les mois a partir du mois de la
@@ -32,6 +37,7 @@ toujours renvoyes ; les departs gardent l'avoir sur les mois suivant la sortie.
 Lecture seule. Aucune donnee bancaire n'est renvoyee.
 """
 
+import re
 import sqlite3
 from collections import Counter, defaultdict
 from datetime import date
@@ -41,11 +47,14 @@ from tools.regles_facturation import (
     Contexte,
     code_de_base,
     colonne,
-    indice_mois,
-    libelle_mois,
-    mois_restants,
+    indice_periode,
+    libelle_periode,
+    nb_periodes,
+    nom_unite_prorata,
     num,
-    prorata_regles,
+    periodes_restantes,
+    preparer_prorata,
+    unite_prorata,
 )
 
 MAX_ELEMENTS = 80
@@ -117,10 +126,33 @@ def _tarifs_annuels(ctx: Contexte) -> dict[str, float]:
     return t
 
 
+_RE_DU = re.compile(r"\bdu (\d{2})/(\d{2})/(\d{4})\b")
+
+
+def _debut_du_libelle(libelle: str | None, regles: dict) -> int | None:
+    """Indice de periode de la date « du JJ/MM/AAAA » d'un libelle de ligne (import des frais)."""
+    m = _RE_DU.search(libelle or "")
+    return indice_periode(f"{m.group(3)}{m.group(2)}{m.group(1)}", regles) if m else None
+
+
+def _debut_du_montant(total: float, plein: float | None, nb: int, regles: dict) -> int | None:
+    """A la semaine de classe seulement : periode de debut d'une ligne facturee tarif x k / nb
+    (une regularisation retroactive est validee apres sa date d'effet)."""
+    if unite_prorata(regles) != "semaines_classe" or not plein:
+        return None
+    for k in range(1, nb):
+        if abs(abs(total) - abs(plein) * k / nb) <= .02:
+            return nb - k + 1
+    return None
+
+
 def _couverture(lignes: list[dict], validations: dict, tarifs: dict, regles: dict) -> dict:
     """(eleve, code) -> liste de (responsable, mois_debut, montant_par_mois, total, validation).
-    Voir le modele du prorata en tete de module."""
-    _, nb = prorata_regles(regles)
+    Voir le modele du prorata en tete de module (« mois » = periode du prorata : mois ou
+    semaine de classe). Debut de couverture d'une ligne de facture complementaire : la date
+    « du JJ/MM/AAAA » de son libelle (import des frais) si elle y figure ; sinon, a la semaine
+    de classe, le k tel que montant = tarif x k / nb ; sinon la date de la facture."""
+    nb = nb_periodes(regles)
     premiere = min(validations) if validations else 1
     cov = defaultdict(list)
     for l in lignes:
@@ -131,7 +163,9 @@ def _couverture(lignes: list[dict], validations: dict, tarifs: dict, regles: dic
         if v != premiere or l.get("code_reel", code) != code:
             plein = tarifs.get(code)
             if plein is None or abs(abs(t) - abs(plein)) > .02:
-                debut = indice_mois(validations.get(v, {}).get("date"), regles) or 1
+                debut = (_debut_du_libelle(l.get("libelle"), regles)
+                         or _debut_du_montant(t, plein, nb, regles)
+                         or indice_periode(validations.get(v, {}).get("date"), regles) or 1)
         par_mois = t / (nb - debut + 1)
         cov[(l["eleve"], code)].append((l["responsable"], debut, par_mois, t, v))
     return cov
@@ -203,14 +237,16 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
         raise ValueError("Aucune facturation validee dans l'export : rien a regulariser "
                          "(utiliser audit_de_facturation sur la preparation).")
     ctx = Contexte(conn, regles)
-    _, nb = prorata_regles(regles)
+    preparer_prorata(conn, regles)
+    nb = nb_periodes(regles)
+    unite = nom_unite_prorata(regles)
     auj = aujourd_hui or date.today()  # noqa: DTZ011 - date locale du poste, comme Charlemagne
     d_effet = date.fromisoformat(date_effet) if date_effet else auj
-    m0 = indice_mois(d_effet, regles)
+    m0 = indice_periode(d_effet, regles)
     if m0 is None:
-        raise ValueError(f"date_effet {d_effet.isoformat()} hors des mois factures : indiquer une date entre "
-                         f"le premier et le dernier mois de l'annee scolaire.")
-    restants = mois_restants(m0, regles)
+        raise ValueError(f"date_effet {d_effet.isoformat()} hors de l'annee facturee ({unite}) : indiquer une "
+                         f"date de l'annee scolaire.")
+    restants = periodes_restantes(m0, regles)
     mode_saisie = (regles.get("prorata") or {}).get("saisie", "prorata")
     if mode_saisie not in ("prorata", "plein"):
         raise ValueError(f"regles prorata.saisie = {mode_saisie!r} : attendu 'prorata' ou 'plein'.")
@@ -231,7 +267,7 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
     fr_r = regles.get("fratrie")
     if fr_r:
         controles.add(fr_r["prefixe_lignes"])
-    periode = f"{libelle_mois(m0, regles)} -> {libelle_mois(nb, regles)} ({restants}/{nb})"
+    periode = f"{libelle_periode(m0, regles)} -> {libelle_periode(nb, regles)} ({restants}/{nb})"
     cibles = [int(id_eleve)] if id_eleve not in (None, "") else sorted(ctx.el)
     if id_eleve not in (None, "") and int(id_eleve) not in ctx.el:
         raise ValueError(f"Aucun eleve actif avec IDELEVE={id_eleve!r}")
@@ -239,14 +275,14 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
     regularisations, departs, anomalies_sources = [], [], []
 
     def ligne_proposee(i, code, tarif, deja, couvert, m_eff, motif):
-        rest = mois_restants(m_eff, regles)
+        rest = periodes_restantes(m_eff, regles)
         plein = round(tarif - deja, 2)
         prorata = round(tarif * rest / nb - couvert, 2)
         saisi = plein if mode_saisie == "plein" else prorata
         autre = prorata if mode_saisie == "plein" else plein
         sens = "complement" if saisi > 0 or (saisi == 0 and autre > 0) else "avoir"
         quote = {ctx.rn.get(r, str(r)): round(saisi * p / 100, 2) for r, p in ctx.pay[i].items()} if ctx.pay[i] else {}
-        periode_l = f"{libelle_mois(m_eff, regles)} -> {libelle_mois(nb, regles)} ({rest}/{nb})"
+        periode_l = f"{libelle_periode(m_eff, regles)} -> {libelle_periode(nb, regles)} ({rest}/{nb})"
         suffixe = "annuel" if mode_saisie == "plein" else periode_l
         libelle = f"{lib_lignes.get(code, code)} - {'complement' if sens == 'complement' else 'avoir'} {suffixe}"
         d = {"code": code, "libelle_ligne": lib_lignes.get(code, code), "motif": motif, "sens": sens,
@@ -262,7 +298,7 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
         sortie = ctx.sortie(i)
         if sortie:
             # depart en cours d'annee : avoir sur les mois suivant le mois de sortie, toutes lignes
-            ms = indice_mois(sortie, regles)
+            ms = indice_periode(sortie, regles)
             if ms is None or ms >= nb:
                 continue
             lignes_d = []
@@ -273,13 +309,14 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
                 if abs(couvert) > .02:
                     lignes_d.append({"code": code, "libelle_ligne": lib_lignes.get(code, code), "sens": "avoir",
                                      "montant_prorata": round(-couvert, 2), "deja_facture": round(sum(x[3] for x in entrees), 2),
-                                     "periode": f"{libelle_mois(ms + 1, regles)} -> {libelle_mois(nb, regles)} ({nb - ms}/{nb})",
+                                     "periode": f"{libelle_periode(ms + 1, regles)} -> {libelle_periode(nb, regles)} ({nb - ms}/{nb})",
                                      "saisie_proposee": {"quantite": 1, "prix": round(-couvert, 2),
                                                          "libelle": f"{lib_lignes.get(code, code)} - avoir depart le {sortie}"}})
             if lignes_d:
                 departs.append({"id_eleve": i, "eleve": ctx.nom(i), "sorti_le": sortie, "lignes": lignes_d,
                                 "net_prorata": round(sum(x["montant_prorata"] for x in lignes_d), 2),
-                                "note": "Tout mois commence est du ; a confirmer avec la direction (reglement financier)."})
+                                "note": ("Toute semaine de classe commencee est due" if unite != "mois" else "Tout mois commence est du")
+                                        + " ; a confirmer avec la direction (reglement financier)."})
             continue
         att, anos = ctx.attendu_eleve(i)
         for a in anos:
@@ -290,7 +327,7 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
         nouveau = i not in factures
         m_eff = m0
         if nouveau:
-            me = indice_mois(ctx.entree(i), regles)
+            me = indice_periode(ctx.entree(i), regles)
             m_eff = max(m0, me) if me else m0
             for code, v in contrib_classe.get(ctx.classe(i), {}).items():
                 att[code] = v
@@ -303,7 +340,7 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
             entrees = cov.get((i, code), [])
             deja = sum(x[3] for x in entrees)
             couvert = _couvert_depuis(entrees, m_eff, nb)
-            if abs(tarif * mois_restants(m_eff, regles) / nb - couvert) <= .02 and abs(tarif - deja) <= .02:
+            if abs(tarif * periodes_restantes(m_eff, regles) / nb - couvert) <= .02 and abs(tarif - deja) <= .02:
                 continue
             motif = ("nouvel eleve" if nouveau else "reduction fratrie" if fr_r and code.startswith(fr_r["prefixe_lignes"])
                      else "forfait ou activite modifie")
@@ -386,7 +423,7 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
             "quotient2_actuel": [ctx.q2.get(r) for r in ctx.pay[i]],
             "remise_facturee": round(remises.get(i, 0), 2), "deja_reprise": round(reprises.get(i, 0), 2),
             "montant_plein": net, "montant_prorata": prorata,
-            "periode": f"{libelle_mois(m0, regles)} -> {libelle_mois(nb, regles)} ({restants}/{nb})",
+            "periode": f"{libelle_periode(m0, regles)} -> {libelle_periode(nb, regles)} ({restants}/{nb})",
             "saisie_proposee": {"ligne": ligne_rp or "(ligne de reprise a creer : regles remise_personnel.ligne_regul)",
                                 "quantite": 1, "prix": saisi,
                                 "libelle": "Regularisation remise personnel (quotient retire)"},
@@ -454,6 +491,7 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
     total_a = sum(x["net_prorata"] for x in regularisations if x["net_prorata"] < 0)
     return {
         "date_effet": d_effet.isoformat(), "periode_regularisee": periode, "mois_restants": restants,
+        "unite_prorata": unite, "periodes_restantes": restants, "periodes_annee": nb,
         "coefficient_prorata": round(restants / nb, 3),
         "validations": [validations[k] for k in sorted(validations)],
         "resume": {"eleves_controles": len(cibles), "eleves_a_regulariser": len(regularisations),
@@ -473,7 +511,7 @@ def regularisations_a_preparer(conn, regles: dict, date_effet: str | None = None
         "anomalies_donnees_sources": anomalies_sources[:MAX_ELEMENTS],
         "mode_saisie": mode_saisie,
         "note": ("Donnees a la date du dernier export. saisie_proposee.prix = montant_" + mode_saisie + " (regles "
-                 "prorata.saisie). montant_prorata = tarif x mois restants / nb mois, moins ce qui "
+                 "prorata.saisie). montant_prorata = tarif x periodes restantes / periodes de l'annee (unite_prorata : " + unite + "), moins ce qui "
                  "est deja couvert pour ces mois ; montant_plein = tarif - deja facture (sans prorata). Une ligne "
                  "negative est un avoir. A saisir dans Charlemagne en facture complementaire manuelle (la validation "
                  "reprend le solde restant et re-etale l'echeancier) ; les reductions et l'APEL sont des decisions de "

@@ -294,7 +294,13 @@ classées, 12 explorées. Résultat dans le code :
   familles en attente (celle-ci est dans la console EcoleDirecte).
 - `jours_de_classe(id_classe=None)` (`tools/calendrier.py`) : jours de classe par mois d'après `VS_CONGE`
   (jours sans classe, `IDCLASSE = 0` = toute l'école) et `VS_TAB_PERIODES` (T1 → T3) — 139 jours sur
-  2026-2027. Base des prorata au jour ; le prorata au mois reste la règle des forfaits.
+  2026-2027. Base des prorata au jour ; le prorata au mois reste la règle des forfaits par défaut.
+  **Prorata à la semaine de classe** (13/12/2026) : `regles["prorata"]["unite"] = "semaines_classe"` — périodes =
+  semaines comptant au moins un jour de classe (`calendrier.semaines_de_classe`), toute semaine commencée est due ;
+  `regles_facturation.preparer_prorata(conn, regles)` puis `nb_periodes` / `indice_periode` / `periodes_restantes` /
+  `libelle_periode` (utilisés par `regularisations_a_preparer` et l'alerte `ligne_au_prorata` de l'audit). Les
+  fonctions au mois (`indice_mois`, `mois_restants`) restent celles des échéanciers. Début de couverture d'une ligne
+  complémentaire : date « du JJ/MM/AAAA » du libellé, sinon k tel que montant = tarif × k / nb, sinon date de facture.
 - Non exploités volontairement : `FAC_HISTO_IBAN` (bancaire), module Passage (`PA_*`, pas encore en
   production), référentiels nationaux (`TAB_ETAB_ORI`, `TAB_VILLE`, `TAB_COMMUNE` : 180 000 lignes).
 Tests : `tests/test_referentiels_enrichissements.py` (données synthétiques).

@@ -57,7 +57,7 @@
     {"piece": "LIBELLE PIECE JUSTIFICATIF APEL", "info_responsable": "Justificatif APEL", "valeur": 1},
     {"piece": "LIBELLE PIECE ATTESTATION EMPLOYEUR", "quotient2_parmi": ["CODE_QUOTIENT2_SECTEUR"]}
   ],
-  "_prorata": "regularisations_a_preparer : annee facturee a partir de premier_mois sur nb_mois, tout mois commence est du",
+  "_prorata": "regularisations_a_preparer : annee facturee a partir de premier_mois sur nb_mois, tout mois commence est du. Options : \"unite\": \"semaines_classe\" (prorata sur les semaines de classe du calendrier Charlemagne, toute semaine commencee est due ; premier_mois et nb_mois restent ceux des echeanciers), \"saisie\": \"prorata\" ou \"plein\" (montant propose a la saisie)",
   "_pieces_justificatifs": "piece (libelle INS_PIECES_DOSSIER) recue dans Charlemagne -> information complementaire responsable ou quotient 2 attendus",
   "lignes_regularisation": {"suffixe": "REGUL"}
 }
