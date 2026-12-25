@@ -20,7 +20,8 @@ La Phase 1 initiale visait une connexion directe à la base HFSQL via le driver 
 
 Ne pas réintroduire `pyodbc`/`pypyodbc`/de DSN HFSQL dans ce projet sur cette base. Si l'exploration
 ODBC doit être consultée (schéma détaillé de ~149 tables comptables trouvé à l'époque), voir
-`schema-dictionary.md` et l'historique git — mais elle ne doit plus être une dépendance du pipeline.
+`schema-dictionary.md` et l'historique git (scripts `test_connection.py`, `scripts/inspect_schema.py` et
+`scripts/peek_sample.py`, retirés le 25/12/2026 avec la dépendance `pypyodbc`).
 
 ## Pipeline de données (architecture actuelle)
 Trois étapes distinctes, à ne pas fusionner (cf. `Plan_MCP_Charlemagne.md`, Phase 1) :
@@ -358,10 +359,7 @@ charlemagne-mcp/
 ├── scripts/
 │   └── smoke_test_mcp_server.py         # test bout-en-bout du serveur contre la vraie base
 ├── schema-dictionary.md                 # reference des tables utiles aux cas d'usage (pas les 618)
-├── load_erp.py, load_erp_combined.py    # OBSOLETES (racine) - remplaces par loader/, a supprimer
-└── test_connection.py, venv/, venv32/,
-    scripts/inspect_schema.py,           # exploration ODBC HFSQL abandonnee - a nettoyer
-    scripts/peek_sample.py
+└── load_erp.py, load_erp_combined.py    # OBSOLETES (racine) - remplaces par loader/, a supprimer
 ```
 
 ## Commandes
