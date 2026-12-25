@@ -373,6 +373,8 @@ ruff check . && ruff format .    # lint
 
 ## Déploiement Azure (streamable-http)
 
+> **Déploiement Azure arrêté le 25/12/2026** (décision de Rémi) : le workflow GitHub Actions de déploiement est retiré, le connecteur tourne en local dans Claude Desktop. Ce qui suit décrit l'ancienne installation, gardée pour l'historique ; les Web Apps sont à supprimer dans le portail Azure.
+
 ```
 python mcp_server.py --transport streamable-http --host 0.0.0.0 --port 8000
 ```
