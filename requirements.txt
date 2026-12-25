@@ -2,7 +2,3 @@ pandas
 mcp[cli]
 pytest
 git+https://github.com/aghulas/mcp-entra-auth.git
-
-# Exploration ODBC/HFSQL abandonnee (voir CLAUDE.md) - conservee tant que
-# test_connection.py / scripts/inspect_schema.py n'ont pas ete supprimes
-pypyodbc
